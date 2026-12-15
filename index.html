@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-<title>Christmas Tree · v17.6</title>
-<meta name="description" content="用 Canvas 绘制的发光圣诞树 · christmas-tree v17.6" />
+<title>圣诞树 v17.6 · 圣诞快乐</title>
+<meta name="description" content="用 Canvas 绘制的发光圣诞树 · 支持手势旋转缩放、照片挂树与音乐更换" />
 <meta name="theme-color" content="#04070f" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23070c18'/%3E%3Cpath d='M16 4l4 8h-1.2l4 8h-1.6l4 9H6.8l4-9H9.2l4-8H12z' fill='%232fa06a'/%3E%3Crect x='13' y='17' width='6' height='10' fill='%232fa06a'/%3E%3Ccircle cx='16' cy='19' r='1.8' fill='%23ffd98a'/%3E%3Ccircle cx='11' cy='25' r='1.3' fill='%23ff6b5e'/%3E%3Ccircle cx='21' cy='23' r='1.3' fill='%2384c8ff'/%3E%3C/svg%3E" />
 <style>
@@ -21,7 +21,9 @@
   }
   #scene {
     position: fixed; inset: 0; width: 100%; height: 100%; display: block;
+    touch-action: none; cursor: grab;
   }
+  #scene.dragging { cursor: grabbing; }
   .hud {
     position: fixed; inset: 0; pointer-events: none;
     display: flex; flex-direction: column; align-items: center; justify-content: space-between;
@@ -57,8 +59,8 @@
   .hint {
     margin-top: 16px;
     font-family: -apple-system, "Segoe UI", "PingFang SC", sans-serif;
-    font-size: clamp(10px, 1.1vw, 12px); letter-spacing: .18em;
-    color: rgba(190, 205, 230, .34);
+    font-size: clamp(10px, 1.1vw, 12px); letter-spacing: .14em;
+    color: rgba(190, 205, 230, .38);
     animation: fade 2s ease-out 1.6s both;
   }
   @keyframes rise {
@@ -71,6 +73,54 @@
   @media (prefers-reduced-motion: reduce) {
     .title, .sub, .tag, .hint { animation: none; }
   }
+
+  /* ---------- 右上角控制栏 ---------- */
+  .ctl {
+    position: fixed; top: calc(14px + env(safe-area-inset-top)); right: 14px;
+    z-index: 20; display: flex; flex-direction: column; gap: 10px;
+    pointer-events: auto;
+  }
+  .cbtn {
+    width: 46px; height: 46px; border-radius: 50%;
+    border: 1px solid rgba(255, 224, 163, .35);
+    background: rgba(10, 18, 34, .55);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    color: #ffe6b0; font-size: 19px; line-height: 1;
+    display: grid; place-items: center; cursor: pointer;
+    box-shadow: 0 4px 18px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .08);
+    transition: transform .15s ease, background .2s ease, border-color .2s ease;
+    padding: 0;
+  }
+  .cbtn:active { transform: scale(.88); }
+  .cbtn.on {
+    background: rgba(255, 190, 90, .30);
+    border-color: rgba(255, 214, 140, .75);
+    color: #fff3d6;
+  }
+  .cbtn small {
+    position: absolute; transform: translate(15px, -15px);
+    font-size: 9px; font-family: -apple-system, "PingFang SC", sans-serif;
+    background: #e8a94e; color: #2a1a05; border-radius: 999px;
+    padding: 1px 5px; letter-spacing: 0;
+  }
+  .cbtn { position: relative; }
+  @media (max-width: 420px) {
+    .cbtn { width: 42px; height: 42px; font-size: 17px; }
+  }
+
+  /* ---------- Toast ---------- */
+  .toast {
+    position: fixed; left: 50%; top: 13%; transform: translate(-50%, -8px);
+    z-index: 30; max-width: 86vw;
+    background: rgba(8, 14, 28, .85);
+    border: 1px solid rgba(255, 224, 163, .30);
+    color: #ffe9c4; font: 13px/1.5 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    padding: 9px 16px; border-radius: 999px;
+    opacity: 0; pointer-events: none;
+    transition: opacity .25s ease, transform .25s ease;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
 </style>
 </head>
 <body>
@@ -81,9 +131,19 @@
   <div class="foot">
     <h1 class="title">Merry Christmas</h1>
     <p class="sub">愿这一年所有的认真与笨拙，最终都长成一棵会发光的树。</p>
-    <div class="hint">移动鼠标让树轻轻转向 · 点击撒一把星屑</div>
+    <div class="hint">拖动旋转 · 双指 / 滚轮缩放 · 点按照片移除 · 右上角加照片、换音乐</div>
   </div>
 </div>
+
+<div class="ctl" id="ctl">
+  <button class="cbtn" id="btnMusic" title="播放 / 暂停音乐" aria-label="播放或暂停音乐">♪</button>
+  <button class="cbtn" id="btnMusicPick" title="更换音乐（选择本地音频）" aria-label="更换音乐">🎵</button>
+  <button class="cbtn" id="btnMusicDefault" title="恢复默认铃铛曲" aria-label="恢复默认音乐">🔔</button>
+  <button class="cbtn" id="btnPhoto" title="添加照片挂到树上" aria-label="添加照片">📷</button>
+</div>
+<input type="file" id="photoInput" accept="image/*" multiple hidden />
+<input type="file" id="musicInput" accept="audio/*" hidden />
+<div class="toast" id="toast" role="status"></div>
 
 <noscript>
   <div style="position:fixed;inset:0;display:grid;place-items:center;color:#ffe0a3;font:16px serif">
@@ -104,6 +164,7 @@
   let W = 0, H = 0, DPR = 1;
   let cx = 0, baseY = 0, treeH = 0, baseR = 0;
   let needles = [], ornaments = [], skyStars = [], snow = [], sparkles = [];
+  let photos = [];
   let bgGrad = null, glowWarm = null, glowCool = null, groundGlow = null, vignette = null;
 
   const pointer = { x: 0, y: 0, tx: 0, ty: 0 };
@@ -111,8 +172,13 @@
   const clock = { t: 0 };
   let shooting = null, nextShooting = 6;
 
+  // 视图缩放（手势 / 滚轮）
+  const zoom = { cur: 1, target: 1 };
+  let lastInteract = -10;
+
   const rand = (a, b) => a + Math.random() * (b - a);
   const randInt = (a, b) => Math.floor(rand(a, b + 1));
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
   /* ---------- 发光精灵缓存：每个颜色只渲染一次 ---------- */
   const sprites = new Map();
@@ -351,6 +417,154 @@
     }
   }
 
+  /* ---------- 照片挂饰 ---------- */
+  const MAX_PHOTOS = 12;
+  const PHOTO_KEY = 'xmas-tree-photos-v1';
+  let photoSeq = 0;
+
+  function makePhoto(img, dataUrl) {
+    return {
+      img: img, dataUrl: dataUrl,
+      theta: rand(0, TAU),
+      t: rand(0.14, 0.88),
+      rf: rand(0.86, 0.99),
+      sf: rand(0.062, 0.084),
+      phase: rand(0, TAU),
+      speed: rand(0.6, 1.6),
+      id: ++photoSeq
+    };
+  }
+
+  function photoPos(p) {
+    const th = p.theta + rot.angle;
+    const c = Math.cos(th), d = Math.sin(th);
+    const tilt = pointer.x * treeH * 0.05;
+    const bob = Math.sin(clock.t * 0.7) * treeH * 0.004;
+    const r = baseR * (1 - p.t) * p.rf;
+    const x = cx + r * c + tilt * p.t;
+    const y = baseY - p.t * treeH + bob * p.t;
+    const size = treeH * p.sf * (1 + 0.14 * d);
+    return { x: x, y: y, d: d, size: size };
+  }
+
+  function drawPhotos() {
+    if (!photos.length) return;
+    ctx.save();
+    for (let pass = 0; pass < 2; pass++) {
+      for (const p of photos) {
+        const pos = photoPos(p);
+        if (pass === 0 ? pos.d >= 0 : pos.d < 0) continue;
+        const lum = 0.62 + 0.38 * (pos.d * 0.5 + 0.5);
+        const r = pos.size / 2;
+
+        // 暖色光晕
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 0.32 * lum;
+        const gs = pos.size * 1.7;
+        ctx.drawImage(glow(42, 90, 66), pos.x - gs / 2, pos.y - gs / 2, gs, gs);
+
+        // 圆形照片
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = lum;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, r, 0, TAU);
+        ctx.clip();
+        const iw = p.img.width, ih = p.img.height;
+        const sc = Math.max(pos.size / iw, pos.size / ih);
+        const dw = iw * sc, dh = ih * sc;
+        ctx.drawImage(p.img, pos.x - dw / 2, pos.y - dh / 2, dw, dh);
+        ctx.restore();
+
+        // 金色相框
+        ctx.globalAlpha = Math.min(1, lum + 0.15);
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, r, 0, TAU);
+        ctx.lineWidth = Math.max(2, pos.size * 0.07);
+        ctx.strokeStyle = 'rgba(255, 246, 224, 0.92)';
+        ctx.stroke();
+
+        // 顶部小金珠挂点
+        ctx.globalAlpha = lum;
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y - r - 1, Math.max(1.6, pos.size * 0.045), 0, TAU);
+        ctx.fillStyle = '#ffd98a';
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+    ctx.globalAlpha = 1;
+  }
+
+  function photoAt(sx, sy) {
+    for (let i = photos.length - 1; i >= 0; i--) {
+      const p = photos[i];
+      const pos = photoPos(p);
+      if (pos.d <= 0) continue; // 只响应近侧照片
+      const x = cx + (pos.x - cx) * zoom.cur;
+      const y = baseY + (pos.y - baseY) * zoom.cur;
+      const rr = pos.size * zoom.cur / 2 + 8;
+      if (Math.hypot(sx - x, sy - y) <= rr) return p;
+    }
+    return null;
+  }
+
+  function removePhoto(p) {
+    const i = photos.indexOf(p);
+    if (i >= 0) photos.splice(i, 1);
+    savePhotos();
+    toast('照片已移除');
+  }
+
+  function loadImage(src) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = reject;
+      img.src = src;
+    });
+  }
+
+  function compressImage(file) {
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => {
+        const im = new Image();
+        im.onload = () => {
+          const max = 256;
+          let w = im.width, h = im.height;
+          if (w > h && w > max) { h = h * max / w; w = max; }
+          else if (h > max) { w = w * max / h; h = max; }
+          const c = document.createElement('canvas');
+          c.width = Math.round(w); c.height = Math.round(h);
+          c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+          resolve(c.toDataURL('image/jpeg', 0.82));
+        };
+        im.onerror = reject;
+        im.src = fr.result;
+      };
+      fr.onerror = reject;
+      fr.readAsDataURL(file);
+    });
+  }
+
+  function savePhotos() {
+    try {
+      localStorage.setItem(PHOTO_KEY, JSON.stringify(photos.map(p => p.dataUrl)));
+    } catch (e) { /* 配额超限时仅保留内存态 */ }
+  }
+
+  async function loadPhotos() {
+    let arr = [];
+    try { arr = JSON.parse(localStorage.getItem(PHOTO_KEY) || '[]'); } catch (e) { return; }
+    for (const url of arr.slice(0, MAX_PHOTOS)) {
+      try {
+        const img = await loadImage(url);
+        photos.push(makePhoto(img, url));
+      } catch (e) { /* 跳过损坏项 */ }
+    }
+  }
+
   function drawTopper() {
     const sx = cx + pointer.x * treeH * 0.06;
     const sy = baseY - treeH * 1.035 + pointer.y * treeH * 0.012 + Math.sin(clock.t * 0.7) * treeH * 0.004;
@@ -459,9 +673,12 @@
     pointer.x += (pointer.tx - pointer.x) * Math.min(1, dt * 3.2);
     pointer.y += (pointer.ty - pointer.y) * Math.min(1, dt * 3.2);
 
+    zoom.cur += (zoom.target - zoom.cur) * Math.min(1, dt * 9);
+
     rot.boost *= Math.exp(-dt * 2.6);
-    const speed = reduceMotion ? 0.025 : rot.base + Math.abs(pointer.x) * 0.16 + rot.boost;
-    rot.angle += speed * dt;
+    const idle = clock.t - lastInteract;
+    const autoSpeed = idle < 1.4 ? 0.012 : rot.base + Math.abs(pointer.x) * 0.16 + rot.boost;
+    rot.angle += autoSpeed * dt;
 
     // 雪
     for (const f of snow) {
@@ -534,16 +751,24 @@
     drawSky();
     drawStars();
     drawShooting();
-    drawGround();
     drawSnow(0);
 
+    // 树组（整体随手势缩放）
+    ctx.save();
+    ctx.translate(cx, baseY);
+    ctx.scale(zoom.cur, zoom.cur);
+    ctx.translate(-cx, -baseY);
+    drawGround();
     ctx.globalCompositeOperation = 'lighter';
     drawTree();
     drawOrnaments();
+    drawPhotos();
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
-
     drawTopper();
+    ctx.restore();
+    ctx.globalAlpha = 1;
+
     drawSnow(1);
     drawSparkles();
     drawVignette();
@@ -551,31 +776,286 @@
     requestAnimationFrame(frame);
   }
 
-  /* ---------- 交互 ---------- */
+  /* ---------- 手势交互：拖拽旋转 / 双指缩放 / 滚轮 / 点按 ---------- */
+  const pointers = new Map();
+  let drag = null;
+
+  function pointDist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+
+  cvs.addEventListener('pointerdown', (e) => {
+    cvs.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    lastInteract = clock.t;
+    cvs.classList.add('dragging');
+
+    if (pointers.size === 1) {
+      drag = {
+        mode: 'rotate', id: e.pointerId,
+        lastX: e.clientX, lastY: e.clientY,
+        startX: e.clientX, startY: e.clientY,
+        moved: 0, startT: performance.now()
+      };
+    } else if (pointers.size === 2) {
+      const [a, b] = Array.from(pointers.values());
+      drag = {
+        mode: 'pinch',
+        pinchDist: pointDist(a, b),
+        pinchZoom: zoom.target,
+        lastMidX: (a.x + b.x) / 2
+      };
+    }
+  });
+
+  cvs.addEventListener('pointermove', (e) => {
+    if (!pointers.has(e.pointerId)) {
+      // 鼠标悬停视差
+      if (e.pointerType === 'mouse') {
+        pointer.tx = (e.clientX / W - 0.5) * 2;
+        pointer.ty = (e.clientY / H - 0.5) * 2;
+      }
+      return;
+    }
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    lastInteract = clock.t;
+
+    if (drag && drag.mode === 'pinch' && pointers.size >= 2) {
+      const [a, b] = Array.from(pointers.values());
+      const d = pointDist(a, b);
+      zoom.target = clamp(drag.pinchZoom * d / drag.pinchDist, 0.65, 1.7);
+      const midX = (a.x + b.x) / 2;
+      rot.angle += (midX - drag.lastMidX) * 0.007;
+      drag.lastMidX = midX;
+    } else if (drag && drag.mode === 'rotate' && pointers.size === 1) {
+      const dx = e.clientX - drag.lastX;
+      rot.angle += dx * 0.0072;
+      drag.moved += Math.abs(dx);
+      drag.lastX = e.clientX;
+      drag.lastY = e.clientY;
+    } else if (e.pointerType === 'mouse') {
+      pointer.tx = (e.clientX / W - 0.5) * 2;
+      pointer.ty = (e.clientY / H - 0.5) * 2;
+    }
+  });
+
+  function endPointer(e) {
+    if (!pointers.has(e.pointerId)) return;
+    const wasDrag = drag;
+    pointers.delete(e.pointerId);
+
+    if (wasDrag && wasDrag.mode === 'rotate' && pointers.size === 0) {
+      const elapsed = performance.now() - wasDrag.startT;
+      if (wasDrag.moved < 10 && elapsed < 350) {
+        const hit = photoAt(e.clientX, e.clientY);
+        if (hit) {
+          removePhoto(hit);
+        } else {
+          burst(e.clientX, e.clientY);
+        }
+      }
+      drag = null;
+      cvs.classList.remove('dragging');
+    } else if (wasDrag && wasDrag.mode === 'pinch') {
+      if (pointers.size === 1) {
+        const [id, p] = Array.from(pointers.entries())[0];
+        drag = {
+          mode: 'rotate', id: id,
+          lastX: p.x, lastY: p.y, startX: p.x, startY: p.y,
+          moved: 99, startT: performance.now()
+        };
+      } else {
+        drag = null;
+        cvs.classList.remove('dragging');
+      }
+    }
+  }
+  cvs.addEventListener('pointerup', endPointer);
+  cvs.addEventListener('pointercancel', endPointer);
+
+  cvs.addEventListener('pointerleave', () => {
+    pointer.tx = 0; pointer.ty = 0;
+  });
+
+  cvs.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    zoom.target = clamp(zoom.target * Math.exp(-e.deltaY * 0.0012), 0.65, 1.7);
+    lastInteract = clock.t;
+  }, { passive: false });
+
+  cvs.addEventListener('dblclick', () => { zoom.target = 1; });
+
+  /* ---------- 音乐：默认铃铛合成曲 + 本地音频更换 ---------- */
+  const MELODY = [
+    [659.25, 1], [659.25, 1], [659.25, 2],
+    [659.25, 1], [659.25, 1], [659.25, 2],
+    [659.25, 1], [783.99, 1], [523.25, 1], [587.33, 1], [659.25, 4],
+    [698.46, 1], [698.46, 1], [698.46, 1], [698.46, 1], [698.46, 1],
+    [659.25, 1], [659.25, 1], [659.25, 1], [659.25, 1],
+    [587.33, 1], [587.33, 1], [659.25, 1], [587.33, 2], [783.99, 4]
+  ];
+  const BEAT = 0.34;
+
+  const Music = {
+    ctx: null, master: null,
+    playing: false, mode: 'synth',
+    audio: null, idx: 0, timer: null,
+
+    ensureCtx() {
+      if (!this.ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        this.ctx = new AC();
+        this.master = this.ctx.createGain();
+        this.master.gain.value = 0.5;
+        this.master.connect(this.ctx.destination);
+      }
+      if (this.ctx.state === 'suspended') this.ctx.resume();
+    },
+
+    note(freq, dur) {
+      const t = this.ctx.currentTime;
+      const o = this.ctx.createOscillator();
+      const o2 = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      const g2 = this.ctx.createGain();
+      o.type = 'sine'; o.frequency.value = freq;
+      o2.type = 'triangle'; o2.frequency.value = freq * 2;
+      g2.gain.value = 0.22;
+      o.connect(g); o2.connect(g2); g2.connect(g); g.connect(this.master);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.9, t + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.001, t + dur * 0.95);
+      o.start(t); o2.start(t);
+      o.stop(t + dur); o2.stop(t + dur);
+    },
+
+    loop() {
+      if (!this.playing || this.mode !== 'synth') return;
+      const [f, b] = MELODY[this.idx];
+      this.note(f, b * BEAT * 0.92);
+      this.idx = (this.idx + 1) % MELODY.length;
+      this.timer = setTimeout(() => this.loop(), b * BEAT * 1000);
+    },
+
+    startSynth() {
+      this.ensureCtx();
+      this.mode = 'synth';
+      this.playing = true;
+      this.loop();
+    },
+
+    stopSynth() {
+      this.playing = false;
+      clearTimeout(this.timer);
+      if (this.ctx) this.ctx.suspend();
+    },
+
+    playFile(url) {
+      this.stopSynth();
+      if (!this.audio) {
+        this.audio = new Audio();
+        this.audio.loop = true;
+        this.audio.volume = 0.6;
+      }
+      this.mode = 'file';
+      this.audio.src = url;
+      this.audio.play().catch(() => toast('音频播放失败，请换一个文件'));
+      this.playing = true;
+    },
+
+    stopFile() {
+      if (this.audio) this.audio.pause();
+      this.playing = false;
+    },
+
+    toggle() {
+      if (this.mode === 'file' && this.audio && this.audio.src) {
+        if (this.playing) { this.stopFile(); }
+        else { this.audio.play().catch(() => toast('音频播放失败')); this.playing = true; }
+      } else {
+        if (this.playing) { this.stopSynth(); }
+        else { this.startSynth(); }
+      }
+      updateMusicBtn();
+    }
+  };
+
+  const btnMusic = document.getElementById('btnMusic');
+  function updateMusicBtn() {
+    btnMusic.classList.toggle('on', Music.playing);
+    btnMusic.textContent = Music.playing ? '❚❚' : '♪';
+    btnMusic.title = Music.playing ? '暂停音乐' : '播放音乐';
+  }
+  btnMusic.addEventListener('click', () => Music.toggle());
+
+  document.getElementById('btnMusicPick').addEventListener('click', () => {
+    document.getElementById('musicInput').click();
+  });
+  document.getElementById('musicInput').addEventListener('change', (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    const url = URL.createObjectURL(f);
+    Music.playFile(url);
+    updateMusicBtn();
+    toast('已更换音乐：' + f.name.slice(0, 16));
+    e.target.value = '';
+  });
+  document.getElementById('btnMusicDefault').addEventListener('click', () => {
+    const wasPlaying = Music.playing;
+    Music.stopFile();
+    Music.mode = 'synth';
+    if (wasPlaying) Music.startSynth();
+    updateMusicBtn();
+    toast('已恢复默认铃铛曲');
+  });
+
+  /* ---------- 照片添加 ---------- */
+  const photoInput = document.getElementById('photoInput');
+  document.getElementById('btnPhoto').addEventListener('click', () => photoInput.click());
+  photoInput.addEventListener('change', async (e) => {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    const room = MAX_PHOTOS - photos.length;
+    if (room <= 0) { toast('最多挂 ' + MAX_PHOTOS + ' 张照片，先点掉几张吧'); e.target.value = ''; return; }
+    let added = 0;
+    for (const f of files.slice(0, room)) {
+      if (!f.type.startsWith('image/')) continue;
+      try {
+        const url = await compressImage(f);
+        const img = await loadImage(url);
+        photos.push(makePhoto(img, url));
+        added++;
+      } catch (err) { /* 跳过读取失败项 */ }
+    }
+    savePhotos();
+    toast(added ? ('已挂上 ' + added + ' 张照片，点照片可移除') : '图片读取失败，请换一张试试');
+    e.target.value = '';
+  });
+
+  /* ---------- Toast ---------- */
+  const toastEl = document.getElementById('toast');
+  let toastTimer = null;
+  function toast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2000);
+  }
+
+  /* ---------- 其他 ---------- */
   window.addEventListener('resize', () => {
     clearTimeout(resize._t);
     resize._t = setTimeout(resize, 180);
   });
 
-  window.addEventListener('pointermove', (e) => {
-    pointer.tx = (e.clientX / W - 0.5) * 2;
-    pointer.ty = (e.clientY / H - 0.5) * 2;
-  }, { passive: true });
-
-  window.addEventListener('pointerdown', (e) => {
-    burst(e.clientX, e.clientY);
-  });
-
-  window.addEventListener('pointerleave', () => {
-    pointer.tx = 0; pointer.ty = 0;
-  });
-
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) last = 0;
+    if (!document.hidden) {
+      last = 0;
+      if (Music.ctx && Music.playing && Music.mode === 'synth') Music.ctx.resume();
+    }
   });
 
   /* ---------- 启动 ---------- */
   resize();
+  loadPhotos();
   if (reduceMotion) {
     for (const f of snow) { f.vy *= 0.5; f.alpha *= 0.8; }
   }
